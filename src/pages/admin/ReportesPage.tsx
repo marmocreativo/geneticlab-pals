@@ -12,6 +12,7 @@ import { useInstituciones } from '@/hooks/useInstituciones'
 import { supabase } from '@/lib/supabase'
 import { format, subMonths, startOfMonth, endOfMonth } from 'date-fns'
 import { toast } from 'sonner'
+import ReporteEjecutivo from '@/components/reportes/ReporteEjecutivo'
 
 const TIPO_CONTACTO_LABELS: Record<string, string> = {
   medico: 'Médico',
@@ -351,7 +352,9 @@ export default function ReportesPage() {
     }
   }
 
-  const mostrarFiltroFecha = tipoReporte !== 'contactos' && tipoReporte !== 'instituciones'
+  const esEjecutivo = tipoReporte === 'ejecutivo'
+  const mostrarFiltroFecha =
+    tipoReporte !== 'contactos' && tipoReporte !== 'instituciones' && !esEjecutivo
 
   return (
     <div className="space-y-6">
@@ -400,7 +403,7 @@ export default function ReportesPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5" />
-            Generador de Reportes Excel
+            Generador de Reportes
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -417,6 +420,7 @@ export default function ReportesPage() {
                   <SelectItem value="contactos">Base de Contactos</SelectItem>
                   <SelectItem value="pacientes">Fichas de Pacientes</SelectItem>
                   <SelectItem value="instituciones">Instituciones y PAL Asignado</SelectItem>
+                  <SelectItem value="ejecutivo">Reporte ejecutivo (mensual)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -443,29 +447,35 @@ export default function ReportesPage() {
               </>
             )}
 
-            <div className="space-y-2">
-              <label className="text-sm font-medium">&nbsp;</label>
-              <Button
-                onClick={handleDownload}
-                disabled={loading}
-                className="w-full"
-              >
-                <Download className="h-4 w-4 mr-2" />
-                {loading ? 'Generando...' : 'Descargar Excel'}
-              </Button>
-            </div>
+            {!esEjecutivo && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">&nbsp;</label>
+                <Button
+                  onClick={handleDownload}
+                  disabled={loading}
+                  className="w-full"
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  {loading ? 'Generando...' : 'Descargar Excel'}
+                </Button>
+              </div>
+            )}
           </div>
 
-          <div className="bg-muted/50 p-4 rounded-lg">
-            <h4 className="font-medium mb-2">Descripción del Reporte:</h4>
-            <p className="text-sm text-muted-foreground">
-              {tipoReporte === 'visitas' && 'Exporta visitas del período con PAL, institución, estado, validación GPS, fotos de evidencia y fecha de actualización.'}
-              {tipoReporte === 'actividades' && 'Exporta actividades del período con contacto, temas impartidos, entregas y notas.'}
-              {tipoReporte === 'contactos' && 'Exporta la base completa de contactos sin filtro de fecha.'}
-              {tipoReporte === 'pacientes' && 'Exporta fichas de pacientes con dos hojas: datos principales y fechas de tratamiento agrupadas por paciente.'}
-              {tipoReporte === 'instituciones' && 'Exporta todas las instituciones con el PAL asignado según su última visita registrada.'}
-            </p>
-          </div>
+          {esEjecutivo ? (
+            <ReporteEjecutivo />
+          ) : (
+            <div className="bg-muted/50 p-4 rounded-lg">
+              <h4 className="font-medium mb-2">Descripción del Reporte:</h4>
+              <p className="text-sm text-muted-foreground">
+                {tipoReporte === 'visitas' && 'Exporta visitas del período con PAL, institución, estado, validación GPS, fotos de evidencia y fecha de actualización.'}
+                {tipoReporte === 'actividades' && 'Exporta actividades del período con contacto, temas impartidos, entregas y notas.'}
+                {tipoReporte === 'contactos' && 'Exporta la base completa de contactos sin filtro de fecha.'}
+                {tipoReporte === 'pacientes' && 'Exporta fichas de pacientes con dos hojas: datos principales y fechas de tratamiento agrupadas por paciente.'}
+                {tipoReporte === 'instituciones' && 'Exporta todas las instituciones con el PAL asignado según su última visita registrada.'}
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
 
