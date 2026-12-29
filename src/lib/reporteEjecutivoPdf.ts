@@ -5,16 +5,18 @@ import type { ReporteEjecutivo } from '@/services/reporteEjecutivoService'
 
 type RGB = [number, number, number]
 
+// Paleta de la aplicación (src/index.css y public/logo.svg)
 const C = {
-  primary: [34, 178, 207] as RGB,
-  dark: [30, 90, 168] as RGB,
-  soft: [236, 248, 251] as RGB,
+  navy: [6, 74, 125] as RGB, // --secondary #064a7d
+  cyan: [41, 184, 206] as RGB, // --primary #29b8ce
+  blue: [29, 113, 184] as RGB, // --ring #1d71b8
+  magenta: [232, 48, 138] as RGB, // --accent #e8308a
+  slate: [148, 163, 184] as RGB,
   text: [30, 41, 59] as RGB,
   muted: [100, 116, 139] as RGB,
-  green: [34, 197, 94] as RGB,
-  blue: [31, 111, 186] as RGB,
-  amber: [245, 158, 11] as RGB,
-  red: [239, 68, 68] as RGB,
+  line: [221, 228, 235] as RGB,
+  zebra: [246, 249, 251] as RGB,
+  white: [255, 255, 255] as RGB,
 }
 
 const MESES = [
@@ -23,15 +25,53 @@ const MESES = [
 ]
 
 const W = 210
-const M = 14
+const H = 297
+const M = 16
+const CONTENT_W = W - M * 2
 
-function titulo(doc: jsPDF, texto: string, y: number) {
-  doc.setFillColor(...C.primary)
-  doc.rect(M, y - 4.5, 1.5, 6, 'F')
+// El logo es 500 x 204.74 (viewBox de public/logo.svg)
+const LOGO_RATIO = 204.74 / 500
+
+/** Convierte /logo.svg a PNG para poder incrustarlo en el PDF. */
+async function cargarLogo(): Promise<string | null> {
+  try {
+    const res = await fetch('/logo.svg')
+    if (!res.ok) return null
+    let svg = await res.text()
+    // Sin width/height algunos navegadores lo rasterizan a 300x150
+    svg = svg.replace('<svg ', '<svg width="700" height="287" ')
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+    try {
+      const img = new Image()
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = () => reject(new Error('logo'))
+        img.src = url
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = 700
+      canvas.height = Math.round(700 * LOGO_RATIO)
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL('image/png')
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    return null
+  }
+}
+
+function seccion(doc: jsPDF, texto: string, y: number) {
   doc.setFont('helvetica', 'bold')
-  doc.setFontSize(12)
-  doc.setTextColor(...C.dark)
-  doc.text(texto, M + 4, y)
+  doc.setFontSize(10)
+  doc.setTextColor(...C.navy)
+  doc.text(texto.toUpperCase(), M, y)
+  doc.setDrawColor(...C.line)
+  doc.setLineWidth(0.3)
+  doc.line(M, y + 2.5, W - M, y + 2.5)
+  return y + 9
 }
 
 function barra(
@@ -40,40 +80,50 @@ function barra(
   items: { label: string; value: number; color: RGB }[],
 ) {
   const total = items.reduce((s, i) => s + i.value, 0)
-  const ancho = W - M * 2
+  const alto = 5
 
-  if (total === 0) {
-    doc.setFillColor(...C.soft)
-    doc.rect(M, y, ancho, 6, 'F')
-  } else {
+  doc.setFillColor(...C.zebra)
+  doc.rect(M, y, CONTENT_W, alto, 'F')
+  if (total > 0) {
     let x = M
     items.forEach((i) => {
       if (!i.value) return
-      const w = (i.value / total) * ancho
+      const w = (i.value / total) * CONTENT_W
       doc.setFillColor(...i.color)
-      doc.rect(x, y, w, 6, 'F')
+      doc.rect(x, y, w, alto, 'F')
       x += w
     })
   }
 
-  let lx = M
-  const ly = y + 13
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9)
-  items.forEach((i) => {
+  // Leyenda: valor y porcentaje por elemento
+  const colW = CONTENT_W / items.length
+  const ly = y + alto + 7
+  items.forEach((i, idx) => {
+    const x = M + idx * colW
     doc.setFillColor(...i.color)
-    doc.rect(lx, ly - 3, 3, 3, 'F')
+    doc.circle(x + 1.2, ly - 1.1, 1.2, 'F')
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(...C.muted)
+    doc.text(i.label, x + 4, ly)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
     doc.setTextColor(...C.text)
-    const t = `${i.label}: ${i.value}`
-    doc.text(t, lx + 5, ly)
-    lx += 5 + doc.getTextWidth(t) + 8
+    const pct = total > 0 ? Math.round((i.value / total) * 100) : 0
+    doc.text(`${i.value}`, x + 4, ly + 5)
+    const valW = doc.getTextWidth(`${i.value}`)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(...C.muted)
+    doc.text(`(${pct}%)`, x + 4 + valW + 1.5, ly + 5)
   })
 
-  return y + 20
+  return ly + 12
 }
 
-export function generarReporteEjecutivoPdf(data: ReporteEjecutivo) {
+export async function generarReporteEjecutivoPdf(data: ReporteEjecutivo) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const logo = await cargarLogo()
 
   const [anioStr, mesStr] = data.mes.split('-')
   const anio = Number(anioStr)
@@ -81,136 +131,221 @@ export function generarReporteEjecutivoPdf(data: ReporteEjecutivo) {
   const ultimoDia = new Date(anio, mes, 0).getDate()
   const nombreMes = MESES[mes - 1]
 
-  // Encabezado
-  doc.setFillColor(...C.primary)
-  doc.rect(0, 0, W, 34, 'F')
-  doc.setFillColor(...C.dark)
-  doc.rect(0, 34, W, 2, 'F')
+  // ── Encabezado ────────────────────────────────────────────────
+  doc.setFillColor(...C.navy)
+  doc.rect(0, 0, W, 3, 'F')
 
-  doc.setTextColor(255, 255, 255)
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(22)
-  doc.text('Reporte ejecutivo', M, 17)
+  const logoW = 46
+  if (logo) {
+    doc.addImage(logo, 'PNG', M, 10, logoW, logoW * LOGO_RATIO, undefined, 'FAST')
+  } else {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(16)
+    doc.setTextColor(...C.navy)
+    doc.text('Aliado Presente', M, 22)
+  }
+
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(10)
-  doc.text('Aliado Presente - Control PALs', M, 25)
-
+  doc.setFontSize(8)
+  doc.setTextColor(...C.muted)
+  doc.text('REPORTE EJECUTIVO MENSUAL', W - M, 15, { align: 'right' })
   doc.setFont('helvetica', 'bold')
-  doc.setFontSize(15)
-  doc.text(`${nombreMes} ${anio}`, W - M, 17, { align: 'right' })
+  doc.setFontSize(18)
+  doc.setTextColor(...C.navy)
+  doc.text(`${nombreMes} ${anio}`, W - M, 23, { align: 'right' })
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9)
-  doc.text(`1 al ${ultimoDia} de ${nombreMes.toLowerCase()}`, W - M, 25, { align: 'right' })
+  doc.setFontSize(8.5)
+  doc.setTextColor(...C.muted)
+  doc.text(
+    `Periodo: 1 al ${ultimoDia} de ${nombreMes.toLowerCase()} de ${anio}`,
+    W - M,
+    29,
+    { align: 'right' },
+  )
 
-  // Tarjetas
+  doc.setDrawColor(...C.cyan)
+  doc.setLineWidth(0.6)
+  doc.line(M, 36, W - M, 36)
+
+  // ── Indicadores ───────────────────────────────────────────────
   const v = data.visitas
   const pct = v.total > 0 ? Math.round((v.asistio / v.total) * 100) : 0
   const tarjetas = [
-    { label: 'Visitas', value: v.total, detail: `${pct}% asistidas` },
+    { label: 'Visitas', value: `${v.total}`, detail: `${v.asistio} asistidas` },
+    { label: 'Asistencia', value: `${pct}%`, detail: 'de las visitas del mes' },
     {
       label: 'Actividades',
-      value: data.actividades.total,
-      detail: `${data.actividades.presencial} pres. / ${data.actividades.telefono} tel.`,
+      value: `${data.actividades.total}`,
+      detail: `${data.actividades.presencial} presenciales · ${data.actividades.telefono} tel.`,
     },
     {
-      label: 'Con actividad',
-      value: data.usuarios.con_actividad,
-      detail: `de ${data.usuarios.total} PALs activos`,
-    },
-    {
-      label: 'Sin actividad',
-      value: data.usuarios.sin_actividad,
-      detail: 'PALs sin registros',
+      label: 'PALs con actividad',
+      value: `${data.usuarios.con_actividad}/${data.usuarios.total}`,
+      detail:
+        data.usuarios.sin_actividad > 0
+          ? `${data.usuarios.sin_actividad} sin registros`
+          : 'Todos con registros',
+      alerta: data.usuarios.sin_actividad > 0,
     },
   ]
 
   const gap = 4
-  const cw = (W - M * 2 - gap * 3) / 4
-  const cy = 46
+  const cw = (CONTENT_W - gap * 3) / 4
+  const ch = 25
+  const cy = 44
   tarjetas.forEach((t, i) => {
     const x = M + i * (cw + gap)
-    doc.setFillColor(...C.soft)
-    doc.roundedRect(x, cy, cw, 24, 2, 2, 'F')
-    doc.setFillColor(...(i === 3 ? C.red : C.primary))
-    doc.rect(x, cy + 3, 1.2, 18, 'F')
+    doc.setDrawColor(...C.line)
+    doc.setLineWidth(0.3)
+    doc.roundedRect(x, cy, cw, ch, 1.5, 1.5, 'S')
+    doc.setFillColor(...C.cyan)
+    doc.rect(x, cy, cw, 0.9, 'F')
 
     doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
+    doc.setFontSize(7.5)
     doc.setTextColor(...C.muted)
-    doc.text(t.label, x + 5, cy + 7)
+    doc.text(t.label.toUpperCase(), x + 4, cy + 7)
 
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(20)
-    doc.setTextColor(...C.dark)
-    doc.text(String(t.value), x + 5, cy + 16)
+    doc.setFontSize(18)
+    doc.setTextColor(...C.navy)
+    doc.text(t.value, x + 4, cy + 16)
 
     doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7)
-    doc.setTextColor(...C.muted)
-    doc.text(t.detail, x + 5, cy + 21)
+    doc.setFontSize(7.5)
+    doc.setTextColor(...('alerta' in t && t.alerta ? C.magenta : C.muted))
+    doc.text(t.detail, x + 4, cy + 21.5)
   })
 
-  // Visitas por estado
-  let y = cy + 24 + 12
-  titulo(doc, 'Visitas por estado', y)
-  y = barra(doc, y + 5, [
-    { label: 'Asistió', value: v.asistio, color: C.green },
+  // ── Visitas por estado ────────────────────────────────────────
+  let y = seccion(doc, 'Visitas por estado', cy + ch + 12)
+  y = barra(doc, y, [
+    { label: 'Asistió', value: v.asistio, color: C.cyan },
     { label: 'Programada', value: v.programada, color: C.blue },
-    { label: 'Reagendada', value: v.reagendada, color: C.amber },
-    { label: 'Faltó', value: v.falto, color: C.red },
+    { label: 'Reagendada', value: v.reagendada, color: C.slate },
+    { label: 'Faltó', value: v.falto, color: C.magenta },
   ])
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9)
+  doc.setFontSize(8)
   doc.setTextColor(...C.muted)
-  doc.text(`Home office: ${v.home_office}   |   Vacaciones: ${v.vacaciones}`, M, y - 4)
+  doc.text(
+    `Días fuera de campo: home office ${v.home_office} · vacaciones ${v.vacaciones}`,
+    M,
+    y,
+  )
 
-  // Actividades por tipo
-  y += 6
-  titulo(doc, 'Actividades por tipo', y)
-  y = barra(doc, y + 5, [
-    { label: 'Presencial', value: data.actividades.presencial, color: C.blue },
-    { label: 'Teléfono', value: data.actividades.telefono, color: C.primary },
+  // ── Actividades por tipo ──────────────────────────────────────
+  y = seccion(doc, 'Actividades por tipo', y + 10)
+  y = barra(doc, y, [
+    { label: 'Presencial', value: data.actividades.presencial, color: C.navy },
+    { label: 'Teléfono', value: data.actividades.telefono, color: C.cyan },
   ])
 
-  // Detalle por PAL
-  y += 4
-  titulo(doc, 'Detalle por PAL', y)
+  // ── Detalle por PAL ───────────────────────────────────────────
+  y = seccion(doc, 'Detalle por PAL', y + 4)
+
+  const totales = data.pals.reduce(
+    (acc, p) => ({
+      visitas: acc.visitas + p.visitas,
+      asistidas: acc.asistidas + p.visitas_asistidas,
+      actividades: acc.actividades + p.actividades,
+    }),
+    { visitas: 0, asistidas: 0, actividades: 0 },
+  )
+  const pctTxt = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : '—')
+
   autoTable(doc, {
-    startY: y + 4,
-    margin: { left: M, right: M },
-    head: [['PAL', 'Visitas', 'Asistidas', 'Actividades']],
+    startY: y - 2,
+    margin: { left: M, right: M, top: 22, bottom: 20 },
+    head: [['PAL', 'Visitas', 'Asistidas', '% Asist.', 'Actividades']],
     body: data.pals.map((p) => [
       p.nombre_completo.trim(),
       p.visitas,
       p.visitas_asistidas,
+      pctTxt(p.visitas_asistidas, p.visitas),
       p.actividades,
     ]),
-    styles: { font: 'helvetica', fontSize: 9, textColor: C.text, cellPadding: 2.5 },
-    headStyles: { fillColor: C.primary, textColor: [255, 255, 255], fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: C.soft },
+    foot: [[
+      'Total',
+      totales.visitas,
+      totales.asistidas,
+      pctTxt(totales.asistidas, totales.visitas),
+      totales.actividades,
+    ]],
+    showFoot: 'lastPage',
+    theme: 'plain',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.5,
+      textColor: C.text,
+      cellPadding: { top: 1.7, bottom: 1.7, left: 3, right: 3 },
+      lineColor: C.line,
+    },
+    headStyles: {
+      fillColor: C.navy,
+      textColor: C.white,
+      fontStyle: 'bold',
+      fontSize: 8,
+    },
+    footStyles: {
+      fillColor: C.zebra,
+      textColor: C.navy,
+      fontStyle: 'bold',
+    },
+    bodyStyles: { lineWidth: { bottom: 0.2 } },
+    alternateRowStyles: { fillColor: C.zebra },
     columnStyles: {
-      1: { halign: 'right' },
-      2: { halign: 'right' },
-      3: { halign: 'right' },
+      1: { halign: 'right', cellWidth: 22 },
+      2: { halign: 'right', cellWidth: 22 },
+      3: { halign: 'right', cellWidth: 22 },
+      4: { halign: 'right', cellWidth: 26 },
     },
     didParseCell: (d) => {
-      if (d.section === 'body' && (d.row.raw as (string | number)[])[3] === 0) {
-        d.cell.styles.textColor = C.red
+      if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right'
+      if (d.section === 'foot' && d.column.index > 0) d.cell.styles.halign = 'right'
+      if (d.section === 'body' && (d.row.raw as (string | number)[])[4] === 0) {
+        d.cell.styles.textColor = C.magenta
       }
     },
   })
 
-  // Pie de página
+  const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY
+  if (finalY && finalY < H - 30 && data.pals.some((p) => p.actividades === 0)) {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...C.magenta)
+    doc.text('En magenta: PALs sin actividades registradas en el periodo.', M, finalY + 6)
+  }
+
+  // ── Encabezado de continuación y pie de página ────────────────
   const total = doc.getNumberOfPages()
+  const generado = format(new Date(), 'dd/MM/yyyy HH:mm')
   for (let i = 1; i <= total; i++) {
     doc.setPage(i)
-    doc.setDrawColor(...C.primary)
-    doc.line(M, 285, W - M, 285)
+
+    if (i > 1) {
+      doc.setFillColor(...C.navy)
+      doc.rect(0, 0, W, 3, 'F')
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(9)
+      doc.setTextColor(...C.navy)
+      doc.text('Aliado Presente', M, 13)
+      doc.setFont('helvetica', 'normal')
+      doc.setTextColor(...C.muted)
+      doc.text(`Reporte ejecutivo · ${nombreMes} ${anio}`, W - M, 13, { align: 'right' })
+      doc.setDrawColor(...C.line)
+      doc.setLineWidth(0.3)
+      doc.line(M, 16, W - M, 16)
+    }
+
+    doc.setDrawColor(...C.line)
+    doc.setLineWidth(0.3)
+    doc.line(M, H - 14, W - M, H - 14)
     doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
+    doc.setFontSize(7.5)
     doc.setTextColor(...C.muted)
-    doc.text(`Generado el ${format(new Date(), 'dd/MM/yyyy HH:mm')}`, M, 290)
-    doc.text(`Página ${i} de ${total}`, W - M, 290, { align: 'right' })
+    doc.text(`Aliado Presente · Control PALs  |  Generado el ${generado}`, M, H - 9)
+    doc.text(`Página ${i} de ${total}`, W - M, H - 9, { align: 'right' })
   }
 
   doc.save(`reporte_ejecutivo_${anio}-${mesStr}.pdf`)

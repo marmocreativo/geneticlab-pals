@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Loader2, MapPin, ClipboardList, Users, UserX, Download } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { generarReporteEjecutivoPdf } from '@/lib/reporteEjecutivoPdf'
+import { logError } from '@/lib/errorHandler'
+import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
@@ -52,6 +54,7 @@ export default function ReporteEjecutivo() {
   const [data, setData] = useState<Reporte | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [generando, setGenerando] = useState(false)
 
   useEffect(() => {
     if (!mes) return
@@ -68,6 +71,19 @@ export default function ReporteEjecutivo() {
     }
   }, [mes])
 
+  const descargarPdf = async () => {
+    if (!data) return
+    setGenerando(true)
+    try {
+      await generarReporteEjecutivoPdf(data)
+    } catch (err) {
+      await logError('ReporteEjecutivo.descargarPdf', err)
+      toast.error('No se pudo generar el PDF')
+    } finally {
+      setGenerando(false)
+    }
+  }
+
   const v = data?.visitas
   const pctAsistencia = v && v.total > 0 ? Math.round((v.asistio / v.total) * 100) : 0
 
@@ -81,17 +97,21 @@ export default function ReporteEjecutivo() {
           className="w-auto"
         />
         {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-      </div>
-
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={!data || loading}
-        onClick={() => data && generarReporteEjecutivoPdf(data)}
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          disabled={!data || loading || generando}
+          onClick={descargarPdf}
         >
-        <Download className="h-4 w-4 mr-2" />
-        Descargar PDF
-    </Button>
+          {generando ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Download className="h-4 w-4 mr-2" />
+          )}
+          Descargar PDF
+        </Button>
+      </div>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
